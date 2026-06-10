@@ -2,6 +2,15 @@
 import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import type { User } from '@/types'
+import { useDiaryStore } from '@/stores/diary'
+
+interface NavItem {
+  path: string
+  label: string
+  icon: string
+  badge?: number
+  critical?: boolean
+}
 
 interface Props {
   isLoggedIn: boolean
@@ -18,15 +27,20 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const route = useRoute()
+const diaryStore = useDiaryStore()
 
-const navItems = computed(() => {
-  const items = [
+const warningCount = computed(() => diaryStore.decayWarningStats.total)
+const criticalWarningCount = computed(() => diaryStore.decayWarningStats.critical)
+
+const navItems = computed<NavItem[]>(() => {
+  const items: NavItem[] = [
     { path: '/', label: '日记墙', icon: '📒' },
     { path: '/gallery', label: '展陈馆', icon: '🏛️' }
   ]
   
   if (props.isLoggedIn && !props.isVisiting) {
     items.push(
+      { path: '/warning', label: '预警中心', icon: '🚨', badge: warningCount.value, critical: criticalWarningCount.value > 0 },
       { path: '/inventory', label: '道具仓库', icon: '🎒' },
       { path: '/archive', label: '旧档案馆', icon: '📜' },
       { path: '/visit', label: '串门', icon: '🚪' },
@@ -43,6 +57,9 @@ function isActive(path: string): boolean {
   }
   if (path === '/gallery') {
     return route.path === '/gallery'
+  }
+  if (path === '/warning') {
+    return route.path === '/warning'
   }
   return route.path === path
 }
@@ -83,7 +100,7 @@ function navigate(path: string) {
             <button
               v-for="item in navItems"
               :key="item.path"
-              class="px-3 py-1 font-vt323 text-lg transition-all"
+              class="relative px-3 py-1 font-vt323 text-lg transition-all"
               :class="[
                 isActive(item.path) 
                   ? 'text-diary-fresh glow-text' 
@@ -93,6 +110,13 @@ function navigate(path: string) {
             >
               <span class="mr-1">{{ item.icon }}</span>
               {{ item.label }}
+              <span 
+                v-if="item.badge && item.badge > 0"
+                class="absolute -top-1 -right-1 min-w-[18px] h-[18px] flex items-center justify-center rounded-full text-xs font-bold px-1"
+                :class="item.critical ? 'bg-red-500 text-white animate-pulse' : 'bg-diary-fresh text-gray-900'"
+              >
+                {{ item.badge > 99 ? '99+' : item.badge }}
+              </span>
             </button>
           </div>
           

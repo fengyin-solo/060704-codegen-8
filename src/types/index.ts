@@ -236,3 +236,25 @@ export const TIME_PERIOD_NAMES: Record<TimePeriod, string> = {
   [TimePeriod.YEAR]: '年度珍藏',
   [TimePeriod.ALL]: '全部时光'
 }
+
+export interface DecayWarning {
+  diary: Diary
+  currentState: DiaryState
+  nextState: DiaryState
+  progressToNext: number
+  timeToNext: number
+  urgency: 'critical' | 'warning' | 'info'
+  recommendedAction: 'freeze' | 'repair' | 'time_crystal'
+}
+
+export enum WarningUrgency {
+  CRITICAL = 'critical',
+  WARNING = 'warning',
+  INFO = 'info'
+}
+
+export const WARNING_THRESHOLDS = {
+  CRITICAL: 0.8,
+  WARNING: 0.5,
+  INFO: 0.2
+}

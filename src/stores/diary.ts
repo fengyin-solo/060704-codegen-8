@@ -3,11 +3,12 @@ import { ref, computed } from 'vue'
 import type { 
   Diary, DiaryState, PipelineStep, ArchivedDiary, ArchiveReason, 
   RepairRecord, User, GalleryHall, GallerySection, GalleryCategory,
-  Exhibit, DiarySchedule
+  Exhibit, DiarySchedule, DecayWarning
 } from '@/types'
 import { 
   DiaryState as DS, ArchiveReason as AR, 
-  GalleryCategory as GC, TIME_PERIOD_NAMES, TimePeriod 
+  GalleryCategory as GC, TIME_PERIOD_NAMES, TimePeriod,
+  WARNING_THRESHOLDS, STATE_ORDER
 } from '@/types'
 import { storage } from '@/utils/storage'
 import { generateId } from '@/utils/id'
@@ -41,6 +42,115 @@ export const useDiaryStore = defineStore('diary', () => {
     const userId = userStore.currentUserId || userStore.visitingUserId
     return archivedDiaries.value.filter(ad => ad.diary.ownerId === userId)
   })
+
+  const decayWarnings = computed((): DecayWarning[] => {
+    return currentUserDiaries.value
+      .filter(d => d.state !== DS.SCHEDULED && d.state !== DS.DEAD && !d.frozen)
+      .map(d => getDiaryWarning(d))
+      .filter((w): w is DecayWarning => w !== null)
+      .sort((a, b) => {
+        const urgencyOrder = { critical: 0, warning: 1, info: 2 }
+        return urgencyOrder[a.urgency] - urgencyOrder[b.urgency] || b.progressToNext - a.progressToNext
+      })
+  })
+
+  const decayWarningStats = computed(() => {
+    const warnings = decayWarnings.value
+    return {
+      total: warnings.length,
+      critical: warnings.filter(w => w.urgency === 'critical').length,
+      warning: warnings.filter(w => w.urgency === 'warning').length,
+      info: warnings.filter(w => w.urgency === 'info').length
+    }
+  })
+
+  function getStateThresholds(state: DiaryState): { current: number; next: number } | null {
+    const thresholds: Record<string, { current: number; next: number }> = {
+      [DS.FRESH]: { current: 0, next: 100 },
+      [DS.ROTTING]: { current: 100, next: 300 },
+      [DS.ROTTED]: { current: 300, next: 500 },
+      [DS.DYING]: { current: 500, next: 1000 }
+    }
+    return thresholds[state] || null
+  }
+
+  function getDiaryWarning(diary: Diary): DecayWarning | null {
+    if (diary.state === DS.SCHEDULED || diary.state === DS.DEAD || diary.frozen) {
+      return null
+    }
+
+    const diaryType = pluginLoader.getDiaryType(diary.type)
+    if (!diaryType) return null
+
+    const effectiveDecayStart = diary.decayStartTime ?? diary.createdAt
+    const elapsed = globalTimeline.getElapsedSince(effectiveDecayStart)
+    const adjustedElapsed = elapsed * diaryType.decayRate
+
+    const thresholds = getStateThresholds(diary.state)
+    if (!thresholds) return null
+
+    const { current, next } = thresholds
+    const progress = next > current 
+      ? Math.min(1, Math.max(0, (adjustedElapsed - current) / (next - current)))
+      : 0
+
+    if (progress < WARNING_THRESHOLDS.INFO) {
+      return null
+    }
+
+    const timeToNext = Math.max(0, (next - adjustedElapsed) / diaryType.decayRate)
+
+    let urgency: 'critical' | 'warning' | 'info' = 'info'
+    if (progress >= WARNING_THRESHOLDS.CRITICAL) {
+      urgency = 'critical'
+    } else if (progress >= WARNING_THRESHOLDS.WARNING) {
+      urgency = 'warning'
+    }
+
+    const currentIndex = STATE_ORDER.indexOf(diary.state)
+    const nextState = STATE_ORDER[currentIndex + 1] || DS.DEAD
+
+    let recommendedAction: 'freeze' | 'repair' | 'time_crystal' = 'freeze'
+    if (urgency === 'critical') {
+      recommendedAction = 'repair'
+    } else if (urgency === 'warning') {
+      recommendedAction = 'time_crystal'
+    }
+
+    return {
+      diary,
+      currentState: diary.state,
+      nextState,
+      progressToNext: progress,
+      timeToNext,
+      urgency,
+      recommendedAction
+    }
+  }
+
+  function batchFreeze(diaryIds: string[]): number {
+    let count = 0
+    diaryIds.forEach(id => {
+      const diary = getDiaryById(id)
+      if (diary && !diary.frozen) {
+        toggleFreeze(id)
+        count++
+      }
+    })
+    return count
+  }
+
+  function batchUnfreeze(diaryIds: string[]): number {
+    let count = 0
+    diaryIds.forEach(id => {
+      const diary = getDiaryById(id)
+      if (diary && diary.frozen) {
+        toggleFreeze(id)
+        count++
+      }
+    })
+    return count
+  }
 
   function init() {
     diaries.value = storage.getDiaries()
@@ -738,6 +848,8 @@ export const useDiaryStore = defineStore('diary', () => {
     currentUserDiaries,
     currentUserArchivedDiaries,
     publicDiaries,
+    decayWarnings,
+    decayWarningStats,
     init,
     createDiary,
     updateDiary,
@@ -759,6 +871,10 @@ export const useDiaryStore = defineStore('diary', () => {
     getExhibits,
     updateDiarySchedule,
     isDiaryVisibleToUser,
-    getDiaryScheduleStatus
+    getDiaryScheduleStatus,
+    getDiaryWarning,
+    getStateThresholds,
+    batchFreeze,
+    batchUnfreeze
   }
 })
